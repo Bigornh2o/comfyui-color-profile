@@ -29,12 +29,19 @@ Restart ComfyUI, then reload the browser page.
 
 ### Update
 
+Click **⟳ Update node** in the node. It runs `git pull` and then:
+- applies processing changes immediately (the processing module hot-reloads, no restart needed),
+- reloads the page if the UI changed,
+- restarts ComfyUI automatically (same command-line arguments) if the node definition changed, then reloads the page.
+
+Manual alternative:
+
 ```bash
 cd ComfyUI/custom_nodes/comfyui-color-profile
 git pull
 ```
 
-Restart ComfyUI and reload the page.
+Processing changes apply on the next run. If `__init__.py` changed, restart ComfyUI; if `web/` changed, reload the page.
 
 ### Manual
 

@@ -4,7 +4,7 @@ import { api } from "../../scripts/api.js";
 
 const NODE = "ColorProfileMatch";
 const PARAMS = ["profile", "strength", "tone", "color", "texture", "jpeg", "seed"];
-const PANEL_H = 440;
+const PANEL_H = 470;
 
 const CSS = `
 .cpm{--bg:#16171b;--card:#1f2026;--line:#2e3038;--txt:#e7e8ec;--mut:#8b8e99;--acc:#7c8cff;
@@ -58,6 +58,11 @@ const CSS = `
 .cpm-row button[disabled]{opacity:.4;cursor:default}
 .cpm-msg{font-size:11px;min-height:14px}
 .cpm-msg.ok{color:#6fdc9c}.cpm-msg.err{color:#ff7b7b}
+.cpm-upd{display:flex;align-items:center;gap:8px;min-height:22px}
+.cpm-upd button{all:unset;cursor:pointer;font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:6px;padding:3px 9px}
+.cpm-upd button:hover{color:var(--txt);border-color:var(--acc)}
+.cpm-upd button[disabled]{opacity:.4;cursor:default}
+.cpm-upd span{font-size:11px;color:var(--mut)}.cpm-upd span.ok{color:#6fdc9c}.cpm-upd span.err{color:#ff7b7b}
 `;
 
 function injectCSS() {
@@ -86,6 +91,7 @@ function buildPanel(node) {
       <div class="cpm-spin"></div>
     </div>
     <div class="cpm-hint">Glisse pour comparer · double-clic pour zoomer à cet endroit</div>
+    <div class="cpm-upd"><button class="cpm-upd-btn">⟳ Mettre à jour le node</button><span class="cpm-upd-msg"></span></div>
     <details class="cpm-new">
       <summary>＋ Nouveau profil</summary>
       <div class="cpm-newbody">
@@ -218,6 +224,42 @@ function buildPanel(node) {
       msg.textContent = "Erreur : " + err.message;
     } finally {
       canCreate();
+    }
+  });
+
+  // --- mise à jour du node (git pull + rechargement / redémarrage automatique si nécessaire)
+  const updBtn = $(".cpm-upd-btn"), updMsg = $(".cpm-upd-msg");
+  const say = (t, cls = "") => { updMsg.textContent = t; updMsg.className = cls; };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  updBtn.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    updBtn.disabled = true;
+    say("Recherche de mise à jour…");
+    try {
+      const d = await (await api.fetchApi("/color_profile/update", { method: "POST" })).json();
+      if (!d.ok) throw new Error(d.error);
+      if (!d.updated) { say(`Déjà à jour (${d.version})`, "ok"); return; }
+      if (d.restart) {
+        say("Mise à jour installée, redémarrage de ComfyUI…");
+        await api.fetchApi("/color_profile/restart", { method: "POST" }).catch(() => {});
+        await sleep(3000);
+        for (let i = 0; i < 120; i++) { // attend que le serveur revienne, puis recharge la page
+          try { if ((await fetch(api.apiURL ? api.apiURL("/color_profile/list") : "/color_profile/list")).ok) break; } catch {}
+          await sleep(1000);
+        }
+        location.reload();
+      } else if (d.reload_page) {
+        say("Mise à jour installée, rechargement de la page…");
+        await sleep(800);
+        location.reload();
+      } else {
+        say(`Mise à jour installée et active (${d.version})`, "ok");
+        refresh(0);
+      }
+    } catch (err) {
+      say("Erreur : " + err.message, "err");
+    } finally {
+      updBtn.disabled = false;
     }
   });
 

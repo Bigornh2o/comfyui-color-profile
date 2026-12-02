@@ -7,10 +7,29 @@ import numpy as np
 import torch
 from PIL import Image
 
-from .color_core import (load_profile, save_profile, build_profile, apply_profile, image_stats,
-                         distance, apply_texture, jpeg_roundtrip, DEFAULT_TEXTURE)
+import importlib, subprocess, sys, threading
+from . import color_core as _color_core
 
-PROFILE_DIR = os.path.join(os.path.dirname(__file__), "profiles")
+NODE_DIR = os.path.dirname(os.path.abspath(__file__))
+_CORE_PATH = os.path.join(NODE_DIR, "color_core.py")
+_core_mtime = os.path.getmtime(_CORE_PATH)
+
+
+def _cc():
+    """Module de traitement, rechargé à chaud si color_core.py a changé (ex. après un git pull) :
+    les améliorations du traitement s'appliquent sans redémarrer ComfyUI."""
+    global _color_core, _core_mtime
+    try:
+        m = os.path.getmtime(_CORE_PATH)
+        if m != _core_mtime:
+            _color_core = importlib.reload(_color_core)
+            _core_mtime = m
+            print("[Color Profile Match] traitement rechargé")
+    except Exception as e:
+        print(f"[Color Profile Match] rechargement impossible : {e}")
+    return _color_core
+
+PROFILE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiles")
 WEB_DIRECTORY = "./web"
 
 PREVIEW_MAX = 768   # côté max de l'aperçu "image entière"
@@ -27,32 +46,32 @@ def _profiles():
 
 
 def _load_all():
-    return {n: load_profile(os.path.join(PROFILE_DIR, n + ".json"))
+    return {n: _cc().load_profile(os.path.join(PROFILE_DIR, n + ".json"))
             for n in _profiles() if n != "(aucun profil)"}
 
 
 def _process(rgb, profs, profile, strength, tone, color, texture, jpeg, seed, stats=None, px_width=None,
              frame=None):
     """Pipeline complet en une passe. stats = stats de l'image entière (si rgb est un recadrage)."""
-    stats = stats or image_stats(rgb)
+    stats = stats or _cc().image_stats(rgb)
     label = profile
     if profile == "auto":
-        name = min(profs, key=lambda n: distance(stats, profs[n]))
+        name = min(profs, key=lambda n: _cc().distance(stats, profs[n]))
         # garde-fou : si même le profil le plus proche correspond mal à la scène (ex. soirée à la lampe
         # alors qu'il n'y a que des profils de jour), on atténue la correction lumière/couleur au lieu
         # de forcer l'image vers ce profil. La texture, elle, s'applique toujours.
-        fit = float(np.clip((AUTO_FAR - distance(stats, profs[name])) / (AUTO_FAR - AUTO_NEAR), 0, 1))
+        fit = float(np.clip((AUTO_FAR - _cc().distance(stats, profs[name])) / (AUTO_FAR - AUTO_NEAR), 0, 1))
         strength *= fit
         label = name if fit >= 0.99 else f"{name} ({round(fit * 100)} %)"
     else:
         name = profile
     prof = profs[name]
-    res = apply_profile(rgb, prof, strength, tone, color, src=stats)
-    tex = {**DEFAULT_TEXTURE, **prof.get("texture", {})}
-    res = apply_texture(res, tex, texture, seed, src_detail=stats.get("detail"),
+    res = _cc().apply_profile(rgb, prof, strength, tone, color, src=stats)
+    tex = {**_cc().DEFAULT_TEXTURE, **prof.get("texture", {})}
+    res = _cc().apply_texture(res, tex, texture, seed, src_detail=stats.get("detail"),
                         target_detail=prof.get("detail"), px_width=px_width, frame=frame)
     if jpeg and texture > 0:
-        res = jpeg_roundtrip(res, tex["jpeg_quality"])
+        res = _cc().jpeg_roundtrip(res, tex["jpeg_quality"])
     return res, label
 
 
@@ -101,7 +120,7 @@ class ColorProfileMatch:
         for i, img in enumerate(image):  # batch
             rgb = img.cpu().numpy().astype(np.float32)
             if i == 0:  # on garde la 1re image pour l'aperçu en direct
-                entry = {"full": rgb, "small": _downscale(rgb, PREVIEW_MAX), "stats": image_stats(rgb)}
+                entry = {"full": rgb, "small": _downscale(rgb, PREVIEW_MAX), "stats": _cc().image_stats(rgb)}
                 _CACHE[str(unique_id)] = entry
                 _CACHE["__last__"] = entry
             res, name = _process(rgb, profs, profile, strength, tone, color, texture, jpeg, seed + i)
@@ -162,10 +181,43 @@ def _create(name, blobs):
             pass
     if not imgs:
         return {"ok": False, "error": "Aucune image lisible"}
-    prof = build_profile(imgs, name)
+    prof = _cc().build_profile(imgs, name)
     os.makedirs(PROFILE_DIR, exist_ok=True)
-    save_profile(prof, os.path.join(PROFILE_DIR, name + ".json"))
+    _cc().save_profile(prof, os.path.join(PROFILE_DIR, name + ".json"))
     return {"ok": True, "name": name, "n": len(imgs), "profiles": _profiles()}
+
+
+def _git(*args):
+    r = subprocess.run(["git", "-C", NODE_DIR, *args], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip() or "git a échoué")
+    return r.stdout.strip()
+
+
+def _update():
+    """git pull du node. Le traitement se recharge tout seul ; indique s'il faut
+    recharger la page (interface modifiée) ou redémarrer ComfyUI (node modifié)."""
+    try:
+        old = _git("rev-parse", "HEAD")
+        _git("pull", "--ff-only")
+        new = _git("rev-parse", "HEAD")
+    except FileNotFoundError:
+        return {"ok": False, "error": "git n'est pas installé"}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    if old == new:
+        return {"ok": True, "updated": False, "version": new[:7]}
+    files = _git("diff", "--name-only", old, new).splitlines()
+    return {"ok": True, "updated": True, "version": new[:7], "files": files,
+            "restart": "__init__.py" in files,
+            "reload_page": any(f.startswith("web/") for f in files)}
+
+
+def _restart():
+    """Redémarre ComfyUI avec les mêmes arguments (même principe que ComfyUI-Manager)."""
+    print("[Color Profile Match] redémarrage de ComfyUI…")
+    sys.stdout.flush()
+    os.execv(sys.executable, [sys.executable] + sys.argv)
 
 
 try:
@@ -195,6 +247,14 @@ try:
             return web.json_response(await asyncio.to_thread(_create, name, blobs))
         except Exception as e:
             return web.json_response({"ok": False, "error": str(e)})
+    @routes.post("/color_profile/update")
+    async def _r_update(request):
+        return web.json_response(await asyncio.to_thread(_update))
+
+    @routes.post("/color_profile/restart")
+    async def _r_restart(request):
+        threading.Timer(0.8, _restart).start()  # laisse partir la réponse avant de redémarrer
+        return web.json_response({"ok": True})
 except Exception as e:  # ComfyUI absent (tests) : le node marche sans l'interface
     print(f"[Color Profile Match] routes non enregistrées : {e}")
 
