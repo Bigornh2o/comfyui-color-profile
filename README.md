@@ -27,11 +27,6 @@ git clone https://github.com/Bigornh2o/comfyui-color-profile.git
 
 Restart ComfyUI, then reload the browser page.
 
-> The repository is private. On a remote machine (e.g. RunPod), clone with a GitHub personal access token:
-> ```bash
-> git clone https://<YOUR_TOKEN>@github.com/Bigornh2o/comfyui-color-profile.git
-> ```
-
 ### Update
 
 ```bash
