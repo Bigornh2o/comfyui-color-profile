@@ -1,0 +1,187 @@
+"""ComfyUI custom node : Color Profile Match
+Applique un profil colorimétrique + texture (créé à partir de vraies photos) à une génération,
+sans avoir besoin de l'image de référence dans le workflow.
+Interface : aperçu avant/après en direct + création de profil par glisser-déposer (dossier web/)."""
+import os, glob, io, re, base64, asyncio
+import numpy as np
+import torch
+from PIL import Image
+
+from .color_core import (load_profile, save_profile, build_profile, apply_profile, image_stats,
+                         distance, apply_texture, jpeg_roundtrip, DEFAULT_TEXTURE)
+
+PROFILE_DIR = os.path.join(os.path.dirname(__file__), "profiles")
+WEB_DIRECTORY = "./web"
+
+PREVIEW_MAX = 768   # côté max de l'aperçu "image entière"
+ZOOM_SIZE = 640     # taille du recadrage "zoom 100 %"
+_CACHE = {}         # node_id -> {"full", "small", "stats"} : dernière image reçue par le node
+
+
+def _profiles():
+    names = sorted(os.path.splitext(os.path.basename(p))[0]
+                   for p in glob.glob(os.path.join(PROFILE_DIR, "*.json")))
+    return names or ["(aucun profil)"]
+
+
+def _load_all():
+    return {n: load_profile(os.path.join(PROFILE_DIR, n + ".json"))
+            for n in _profiles() if n != "(aucun profil)"}
+
+
+def _process(rgb, profs, profile, strength, tone, color, texture, jpeg, seed, stats=None):
+    """Pipeline complet en une passe. stats = stats de l'image entière (si rgb est un recadrage)."""
+    stats = stats or image_stats(rgb)
+    name = min(profs, key=lambda n: distance(stats, profs[n])) if profile == "auto" else profile
+    prof = profs[name]
+    res = apply_profile(rgb, prof, strength, tone, color, src=stats)
+    tex = {**DEFAULT_TEXTURE, **prof.get("texture", {})}
+    res = apply_texture(res, tex, texture, seed)
+    if jpeg and texture > 0:
+        res = jpeg_roundtrip(res, tex["jpeg_quality"])
+    return res, name
+
+
+def _downscale(rgb, m):
+    h, w = rgb.shape[:2]
+    s = m / max(h, w)
+    if s >= 1:
+        return rgb
+    im = Image.fromarray((np.clip(rgb, 0, 1) * 255).round().astype(np.uint8))
+    im = im.resize((round(w * s), round(h * s)), Image.LANCZOS)
+    return np.asarray(im).astype(np.float32) / 255
+
+
+class ColorProfileMatch:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "image": ("IMAGE",),
+                "profile": (["auto"] + _profiles(),),
+                "strength": ("FLOAT", {"default": 0.7, "min": 0.0, "max": 1.0, "step": 0.05}),
+                "tone": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05,
+                                   "tooltip": "Correction luminosité / contraste"}),
+                "color": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05,
+                                    "tooltip": "Correction balance des blancs / saturation"}),
+                "texture": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05,
+                                      "tooltip": "Grain capteur + accentuation smartphone (0 = off)"}),
+                "jpeg": ("BOOLEAN", {"default": True,
+                                     "tooltip": "Légère compression JPEG (qualité définie dans le profil)"}),
+                "seed": ("INT", {"default": 0, "min": 0, "max": 2**31 - 1,
+                                 "tooltip": "Graine du grain"}),
+            },
+            "hidden": {"unique_id": "UNIQUE_ID"},
+        }
+
+    RETURN_TYPES = ("IMAGE", "STRING")
+    RETURN_NAMES = ("image", "profile_used")
+    FUNCTION = "run"
+    CATEGORY = "image/color"
+
+    def run(self, image, profile, strength, tone, color, texture, jpeg, seed, unique_id=None):
+        profs = _load_all()
+        if not profs:
+            return {"ui": {"cpm": [{"used": "aucun profil"}]}, "result": (image, "aucun profil trouvé")}
+        out, used = [], []
+        for i, img in enumerate(image):  # batch
+            rgb = img.cpu().numpy().astype(np.float32)
+            if i == 0:  # on garde la 1re image pour l'aperçu en direct
+                entry = {"full": rgb, "small": _downscale(rgb, PREVIEW_MAX), "stats": image_stats(rgb)}
+                _CACHE[str(unique_id)] = entry
+                _CACHE["__last__"] = entry
+            res, name = _process(rgb, profs, profile, strength, tone, color, texture, jpeg, seed + i)
+            used.append(name)
+            out.append(torch.from_numpy(res))
+        used_s = ", ".join(used)
+        return {"ui": {"cpm": [{"used": used_s}]},
+                "result": (torch.stack(out).to(image.device), used_s)}
+
+
+# --- Routes serveur pour l'interface ----------------------------------------
+def _b64(rgb):
+    buf = io.BytesIO()
+    Image.fromarray((np.clip(rgb, 0, 1) * 255).round().astype(np.uint8)).save(buf, "JPEG", quality=90)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def _preview(p):
+    entry = _CACHE.get(str(p.get("node_id"))) or _CACHE.get("__last__")
+    if entry is None:
+        return {"ok": False, "error": "no_image"}
+    profs = _load_all()
+    if not profs:
+        return {"ok": False, "error": "no_profile"}
+    profile = p.get("profile", "auto")
+    if profile != "auto" and profile not in profs:
+        profile = "auto"
+    if p.get("zoom"):
+        full = entry["full"]
+        h, w = full.shape[:2]
+        z = min(ZOOM_SIZE, h, w)
+        cx, cy = float(p.get("cx", 0.5)) * w, float(p.get("cy", 0.35)) * h
+        x0 = int(np.clip(cx - z / 2, 0, w - z))
+        y0 = int(np.clip(cy - z / 2, 0, h - z))
+        src = full[y0:y0 + z, x0:x0 + z]
+    else:
+        src = entry["small"]
+    res, name = _process(src, profs, profile, float(p.get("strength", 0.7)), float(p.get("tone", 1)),
+                         float(p.get("color", 1)), float(p.get("texture", 1)),
+                         bool(p.get("jpeg", True)), int(p.get("seed", 0)), stats=entry["stats"])
+    return {"ok": True, "before": _b64(src), "after": _b64(res), "used": name}
+
+
+def _create(name, blobs):
+    name = re.sub(r"[^A-Za-z0-9_-]", "_", name.strip())[:40]
+    if not name:
+        return {"ok": False, "error": "Nom invalide"}
+    imgs = []
+    for b in blobs:
+        try:
+            im = Image.open(io.BytesIO(b)).convert("RGB")
+            im.thumbnail((1600, 1600))
+            imgs.append(np.asarray(im).astype(np.float32) / 255)
+        except Exception:
+            pass
+    if not imgs:
+        return {"ok": False, "error": "Aucune image lisible"}
+    prof = build_profile(imgs, name)
+    os.makedirs(PROFILE_DIR, exist_ok=True)
+    save_profile(prof, os.path.join(PROFILE_DIR, name + ".json"))
+    return {"ok": True, "name": name, "n": len(imgs), "profiles": _profiles()}
+
+
+try:
+    from server import PromptServer
+    from aiohttp import web
+
+    routes = PromptServer.instance.routes
+
+    @routes.post("/color_profile/preview")
+    async def _r_preview(request):
+        p = await request.json()
+        try:
+            return web.json_response(await asyncio.to_thread(_preview, p))
+        except Exception as e:
+            return web.json_response({"ok": False, "error": str(e)})
+
+    @routes.get("/color_profile/list")
+    async def _r_list(request):
+        return web.json_response({"profiles": _profiles()})
+
+    @routes.post("/color_profile/create")
+    async def _r_create(request):
+        data = await request.post()
+        name = str(data.get("name", ""))
+        blobs = [f.file.read() for f in data.getall("files", []) if hasattr(f, "file")]
+        try:
+            return web.json_response(await asyncio.to_thread(_create, name, blobs))
+        except Exception as e:
+            return web.json_response({"ok": False, "error": str(e)})
+except Exception as e:  # ComfyUI absent (tests) : le node marche sans l'interface
+    print(f"[Color Profile Match] routes non enregistrées : {e}")
+
+
+NODE_CLASS_MAPPINGS = {"ColorProfileMatch": ColorProfileMatch}
+NODE_DISPLAY_NAME_MAPPINGS = {"ColorProfileMatch": "Color Profile Match"}
+__all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]

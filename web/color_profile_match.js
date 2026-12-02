@@ -1,0 +1,268 @@
+// Color Profile Match — interface : aperçu avant/après en direct + création de profil
+import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
+
+const NODE = "ColorProfileMatch";
+const PARAMS = ["profile", "strength", "tone", "color", "texture", "jpeg", "seed"];
+const PANEL_H = 440;
+
+const CSS = `
+.cpm{--bg:#16171b;--card:#1f2026;--line:#2e3038;--txt:#e7e8ec;--mut:#8b8e99;--acc:#7c8cff;
+  font:12px/1.4 Inter,system-ui,sans-serif;color:var(--txt);background:var(--bg);border:1px solid var(--line);
+  border-radius:10px;padding:10px;box-sizing:border-box;display:flex;flex-direction:column;gap:8px;width:100%;height:100%}
+.cpm *{box-sizing:border-box}
+.cpm-head{display:flex;align-items:center;gap:8px}
+.cpm-title{font-weight:600;letter-spacing:.2px}
+.cpm-badge{font-size:10px;padding:2px 8px;border-radius:999px;background:#2a2d3a;color:var(--mut);white-space:nowrap}
+.cpm-badge.on{background:rgba(124,140,255,.16);color:var(--acc)}
+.cpm-seg{margin-left:auto;display:flex;background:var(--card);border:1px solid var(--line);border-radius:7px;padding:2px}
+.cpm-seg button{all:unset;cursor:pointer;padding:3px 9px;border-radius:5px;color:var(--mut);font-size:11px}
+.cpm-seg button.on{background:var(--acc);color:#fff}
+.cpm-view{position:relative;flex:1;min-height:200px;border-radius:8px;overflow:hidden;background:
+  repeating-conic-gradient(#1b1c21 0 25%,#202128 0 50%) 0 0/16px 16px;cursor:ew-resize;user-select:none;touch-action:none}
+.cpm-view img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.cpm-view .after{clip-path:inset(0 0 0 var(--pos,50%))}
+.cpm-handle{position:absolute;top:0;bottom:0;left:var(--pos,50%);width:2px;margin-left:-1px;background:#fff;
+  box-shadow:0 0 6px rgba(0,0,0,.6);pointer-events:none}
+.cpm-handle::after{content:"⟷";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:26px;height:26px;
+  border-radius:50%;background:#fff;color:#111;display:grid;place-items:center;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.5)}
+.cpm-lbl{position:absolute;top:8px;font-size:10px;padding:2px 7px;border-radius:5px;background:rgba(0,0,0,.55);
+  color:#fff;pointer-events:none;letter-spacing:.3px}
+.cpm-lbl.l{left:8px}.cpm-lbl.r{right:8px}
+.cpm-empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--mut);padding:20px}
+.cpm-spin{position:absolute;right:8px;bottom:8px;width:14px;height:14px;border:2px solid rgba(255,255,255,.25);
+  border-top-color:#fff;border-radius:50%;animation:cpmspin .7s linear infinite;display:none}
+.cpm.loading .cpm-spin{display:block}
+@keyframes cpmspin{to{transform:rotate(360deg)}}
+.cpm-hint{color:var(--mut);font-size:10px;text-align:center}
+.cpm-new{background:var(--card);border:1px solid var(--line);border-radius:8px}
+.cpm-new summary{cursor:pointer;padding:7px 10px;font-weight:600;list-style:none}
+.cpm-new summary::-webkit-details-marker{display:none}
+.cpm-new[open] summary{border-bottom:1px solid var(--line)}
+.cpm-newbody{padding:8px;display:flex;flex-direction:column;gap:6px}
+.cpm-drop{border:1.5px dashed var(--line);border-radius:7px;padding:10px;text-align:center;color:var(--mut);cursor:pointer;transition:.15s}
+.cpm-drop.hov{border-color:var(--acc);color:var(--acc);background:rgba(124,140,255,.06)}
+.cpm-thumbs{display:flex;gap:4px;flex-wrap:wrap}
+.cpm-thumbs img{width:34px;height:34px;object-fit:cover;border-radius:4px}
+.cpm-row{display:flex;gap:6px}
+.cpm-row input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:6px;color:var(--txt);padding:5px 8px;outline:none}
+.cpm-row input:focus{border-color:var(--acc)}
+.cpm-row button{all:unset;cursor:pointer;background:var(--acc);color:#fff;border-radius:6px;padding:5px 12px;font-weight:600}
+.cpm-row button[disabled]{opacity:.4;cursor:default}
+.cpm-msg{font-size:11px;min-height:14px}
+.cpm-msg.ok{color:#6fdc9c}.cpm-msg.err{color:#ff7b7b}
+`;
+
+function injectCSS() {
+  if (document.getElementById("cpm-css")) return;
+  const s = document.createElement("style");
+  s.id = "cpm-css";
+  s.textContent = CSS;
+  document.head.appendChild(s);
+}
+
+function buildPanel(node) {
+  const el = document.createElement("div");
+  el.className = "cpm";
+  el.innerHTML = `
+    <div class="cpm-head">
+      <span class="cpm-title">Aperçu</span>
+      <span class="cpm-badge">—</span>
+      <div class="cpm-seg"><button data-v="full" class="on">Image</button><button data-v="zoom">Zoom 100 %</button></div>
+    </div>
+    <div class="cpm-view">
+      <img class="before"><img class="after">
+      <div class="cpm-handle"></div>
+      <span class="cpm-lbl l">AVANT</span><span class="cpm-lbl r">APRÈS</span>
+      <div class="cpm-empty">Lance le workflow une fois<br>pour activer l'aperçu en direct</div>
+      <div class="cpm-spin"></div>
+    </div>
+    <div class="cpm-hint">Glisse pour comparer · double-clic pour zoomer à cet endroit</div>
+    <details class="cpm-new">
+      <summary>＋ Nouveau profil</summary>
+      <div class="cpm-newbody">
+        <div class="cpm-drop">Dépose 1 à 5 vraies photos ici<br><small>ou clique pour choisir</small></div>
+        <input type="file" multiple accept="image/*" hidden>
+        <div class="cpm-thumbs"></div>
+        <div class="cpm-row"><input class="cpm-name" placeholder="nom du profil (ex : nuit)"><button class="cpm-create" disabled>Créer</button></div>
+        <div class="cpm-msg"></div>
+      </div>
+    </details>`;
+
+  const $ = (q) => el.querySelector(q);
+  const view = $(".cpm-view"), before = $(".before"), after = $(".after"), badge = $(".cpm-badge"), empty = $(".cpm-empty");
+  const state = { zoom: false, cx: 0.5, cy: 0.35, seq: 0, timer: null, files: [] };
+
+  // --- comparaison glissante
+  const setPos = (e) => {
+    const r = view.getBoundingClientRect();
+    const p = Math.min(100, Math.max(0, ((e.clientX - r.left) / r.width) * 100));
+    view.style.setProperty("--pos", p + "%");
+  };
+  view.addEventListener("pointerdown", (e) => { e.stopPropagation(); view.setPointerCapture(e.pointerId); setPos(e); });
+  view.addEventListener("pointermove", (e) => { if (view.hasPointerCapture(e.pointerId)) setPos(e); });
+  view.addEventListener("pointerup", (e) => view.releasePointerCapture(e.pointerId));
+
+  // double-clic : zoom 100 % centré sur le point cliqué (coordonnées image, en tenant compte du letterbox)
+  view.addEventListener("dblclick", (e) => {
+    e.stopPropagation();
+    if (state.zoom || !before.naturalWidth) return;
+    const r = view.getBoundingClientRect();
+    const s = Math.min(r.width / before.naturalWidth, r.height / before.naturalHeight);
+    const w = before.naturalWidth * s, h = before.naturalHeight * s;
+    const ox = (r.width - w) / 2, oy = (r.height - h) / 2;
+    state.cx = Math.min(1, Math.max(0, (e.clientX - r.left - ox) / w));
+    state.cy = Math.min(1, Math.max(0, (e.clientY - r.top - oy) / h));
+    setZoom(true);
+  });
+
+  // --- bascule Image / Zoom
+  const segBtns = el.querySelectorAll(".cpm-seg button");
+  const setZoom = (z) => {
+    state.zoom = z;
+    segBtns.forEach((b) => b.classList.toggle("on", (b.dataset.v === "zoom") === z));
+    refresh(0);
+  };
+  segBtns.forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); setZoom(b.dataset.v === "zoom"); }));
+
+  // --- aperçu en direct
+  const params = () => {
+    const o = {};
+    for (const w of node.widgets || []) if (PARAMS.includes(w.name)) o[w.name] = w.value;
+    return o;
+  };
+  async function doRefresh() {
+    const seq = ++state.seq;
+    el.classList.add("loading");
+    try {
+      const res = await api.fetchApi("/color_profile/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ node_id: String(node.id), zoom: state.zoom, cx: state.cx, cy: state.cy, ...params() }),
+      });
+      const d = await res.json();
+      if (seq !== state.seq) return; // une requête plus récente est partie
+      if (!d.ok) {
+        empty.style.display = "grid";
+        empty.innerHTML = d.error === "no_profile" ? "Aucun profil : crée-en un ci-dessous"
+          : d.error === "no_image" ? "Lance le workflow une fois<br>pour activer l'aperçu en direct" : "Erreur : " + d.error;
+        return;
+      }
+      empty.style.display = "none";
+      before.src = d.before;
+      after.src = d.after;
+      badge.textContent = (params().profile === "auto" ? "auto → " : "") + d.used;
+      badge.classList.add("on");
+    } catch (err) {
+      console.error("[Color Profile Match]", err);
+    } finally {
+      if (seq === state.seq) el.classList.remove("loading");
+    }
+  }
+  function refresh(delay = 180) {
+    clearTimeout(state.timer);
+    state.timer = setTimeout(doRefresh, delay);
+  }
+
+  // --- création de profil
+  const drop = $(".cpm-drop"), input = $("input[type=file]"), thumbs = $(".cpm-thumbs");
+  const nameIn = $(".cpm-name"), createBtn = $(".cpm-create"), msg = $(".cpm-msg");
+  const canCreate = () => (createBtn.disabled = !(state.files.length && nameIn.value.trim()));
+  const setFiles = (list) => {
+    state.files = [...list].filter((f) => f.type.startsWith("image/")).slice(0, 8);
+    thumbs.innerHTML = "";
+    for (const f of state.files) {
+      const i = document.createElement("img");
+      i.src = URL.createObjectURL(f);
+      thumbs.appendChild(i);
+    }
+    msg.textContent = state.files.length ? `${state.files.length} photo(s) prête(s)` : "";
+    msg.className = "cpm-msg";
+    canCreate();
+  };
+  drop.addEventListener("click", (e) => { e.stopPropagation(); input.click(); });
+  input.addEventListener("change", () => setFiles(input.files));
+  for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.add("hov"); });
+  for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.remove("hov"); });
+  drop.addEventListener("drop", (e) => setFiles(e.dataTransfer.files));
+  nameIn.addEventListener("input", canCreate);
+  nameIn.addEventListener("keydown", (e) => e.stopPropagation()); // ne pas déclencher les raccourcis ComfyUI
+  createBtn.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    createBtn.disabled = true;
+    msg.className = "cpm-msg";
+    msg.textContent = "Création…";
+    const fd = new FormData();
+    fd.append("name", nameIn.value.trim());
+    state.files.forEach((f) => fd.append("files", f, f.name));
+    try {
+      const d = await (await api.fetchApi("/color_profile/create", { method: "POST", body: fd })).json();
+      if (!d.ok) throw new Error(d.error);
+      updateProfileLists(d.profiles);
+      const pw = node.widgets.find((w) => w.name === "profile");
+      if (pw) { pw.value = d.name; pw.callback?.(d.name); }
+      nameIn.value = ""; setFiles([]); // (réinitialise aussi le message)
+      msg.className = "cpm-msg ok";
+      msg.textContent = `Profil « ${d.name} » créé (${d.n} photo${d.n > 1 ? "s" : ""}) et sélectionné`;
+      refresh(0);
+    } catch (err) {
+      msg.className = "cpm-msg err";
+      msg.textContent = "Erreur : " + err.message;
+    } finally {
+      canCreate();
+    }
+  });
+
+  return { el, refresh, badge };
+}
+
+function updateProfileLists(profiles) {
+  const values = ["auto", ...profiles];
+  for (const n of app.graph?._nodes || []) {
+    if (n.comfyClass !== NODE && n.type !== NODE) continue;
+    const pw = n.widgets?.find((w) => w.name === "profile");
+    if (pw) pw.options.values = values;
+  }
+}
+
+app.registerExtension({
+  name: "colorprofile.match.ui",
+  async beforeRegisterNodeDef(nodeType, nodeData) {
+    if (nodeData.name !== NODE) return;
+    injectCSS();
+
+    const onCreated = nodeType.prototype.onNodeCreated;
+    nodeType.prototype.onNodeCreated = function () {
+      const r = onCreated?.apply(this, arguments);
+      const panel = buildPanel(this);
+      this.cpm = panel;
+
+      const widget = this.addDOMWidget("cpm_panel", "cpm", panel.el, {
+        serialize: false,
+        hideOnZoom: false,
+        getMinHeight: () => PANEL_H,
+        getHeight: () => PANEL_H,
+      });
+      widget.computeSize = (w) => [w, PANEL_H];
+
+      // chaque réglage relance l'aperçu
+      for (const w of this.widgets) {
+        if (!PARAMS.includes(w.name)) continue;
+        const cb = w.callback;
+        w.callback = function () {
+          const out = cb?.apply(this, arguments);
+          panel.refresh();
+          return out;
+        };
+      }
+      this.setSize([Math.max(this.size[0], 400), this.computeSize()[1]]);
+      return r;
+    };
+
+    const onExecuted = nodeType.prototype.onExecuted;
+    nodeType.prototype.onExecuted = function (message) {
+      onExecuted?.apply(this, arguments);
+      this.cpm?.refresh(0);
+    };
+  },
+});
