@@ -20,7 +20,14 @@ const CSS = `
 .cpm-seg button.on{background:var(--acc);color:#fff}
 .cpm-view{position:relative;flex:1;min-height:200px;border-radius:8px;overflow:hidden;background:
   repeating-conic-gradient(#1b1c21 0 25%,#202128 0 50%) 0 0/16px 16px;cursor:ew-resize;user-select:none;touch-action:none}
-.cpm-view img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.cpm-view img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;
+  -webkit-user-drag:none;user-select:none}
+.cpm-range{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;z-index:2;
+  -webkit-appearance:none;appearance:none;background:transparent}
+.cpm-range::-webkit-slider-runnable-track{height:100%;background:transparent}
+.cpm-range::-webkit-slider-thumb{-webkit-appearance:none;width:1px;height:100%;background:transparent}
+.cpm-range::-moz-range-track{height:100%;background:transparent}
+.cpm-range::-moz-range-thumb{width:1px;height:100%;border:0;background:transparent}
 .cpm-view .after{clip-path:inset(0 0 0 var(--pos,50%))}
 .cpm-handle{position:absolute;top:0;bottom:0;left:var(--pos,50%);width:2px;margin-left:-1px;background:#fff;
   box-shadow:0 0 6px rgba(0,0,0,.6);pointer-events:none}
@@ -71,7 +78,8 @@ function buildPanel(node) {
       <div class="cpm-seg"><button data-v="full" class="on">Image</button><button data-v="zoom">Zoom 100 %</button></div>
     </div>
     <div class="cpm-view">
-      <img class="before"><img class="after">
+      <img class="before" draggable="false"><img class="after" draggable="false">
+      <input class="cpm-range" type="range" min="0" max="100" step="0.1" value="50">
       <div class="cpm-handle"></div>
       <span class="cpm-lbl l">AVANT</span><span class="cpm-lbl r">APRÈS</span>
       <div class="cpm-empty">Lance le workflow une fois<br>pour activer l'aperçu en direct</div>
@@ -94,14 +102,14 @@ function buildPanel(node) {
   const state = { zoom: false, cx: 0.5, cy: 0.35, seq: 0, timer: null, files: [] };
 
   // --- comparaison glissante
-  const setPos = (e) => {
-    const r = view.getBoundingClientRect();
-    const p = Math.min(100, Math.max(0, ((e.clientX - r.left) / r.width) * 100));
-    view.style.setProperty("--pos", p + "%");
-  };
-  view.addEventListener("pointerdown", (e) => { e.stopPropagation(); view.setPointerCapture(e.pointerId); setPos(e); });
-  view.addEventListener("pointermove", (e) => { if (view.hasPointerCapture(e.pointerId)) setPos(e); });
-  view.addEventListener("pointerup", (e) => view.releasePointerCapture(e.pointerId));
+  // curseur natif invisible posé sur l'aperçu : le navigateur gère lui-même le glisser,
+  // ce qui évite les conflits avec le canvas de ComfyUI et le glisser-déposer natif des images
+  const range = $(".cpm-range");
+  const setPos = () => view.style.setProperty("--pos", range.value + "%");
+  range.addEventListener("input", setPos);
+  for (const ev of ["pointerdown", "mousedown", "touchstart"])
+    range.addEventListener(ev, (e) => e.stopPropagation()); // ne pas déplacer le node en glissant
+  view.addEventListener("dragstart", (e) => e.preventDefault());
 
   // double-clic : zoom 100 % centré sur le point cliqué (coordonnées image, en tenant compte du letterbox)
   view.addEventListener("dblclick", (e) => {
