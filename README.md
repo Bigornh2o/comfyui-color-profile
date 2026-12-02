@@ -52,6 +52,8 @@ Download the repository as a ZIP, extract it into `ComfyUI/custom_nodes/comfyui-
 
 `numpy` and `Pillow` (both already shipped with ComfyUI).
 
+Optional: `pip install pillow-heif` to build profiles from iPhone HEIC photos (restart ComfyUI afterwards).
+
 ## Usage
 
 1. Add **Color Profile Match** (category `image/color`) between your **VAE Decode** and **Save Image** nodes.
@@ -66,7 +68,7 @@ Download the repository as a ZIP, extract it into `ComfyUI/custom_nodes/comfyui-
 | `color` | White balance / saturation correction (0–1) |
 | `texture` | Grain + sharpening amount (0 = off, 1 = profile default, 2 = double) |
 | `jpeg` | Optional light JPEG compression (off by default; quality from the profile, never below 95) |
-| `seed` | Grain seed |
+| `seed` | Grain seed (randomized after each run by default, so every image gets its own grain pattern) |
 
 | Output | Description |
 |---|---|

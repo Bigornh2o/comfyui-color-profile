@@ -101,7 +101,7 @@ function buildPanel(node) {
       <summary>＋ Nouveau profil</summary>
       <div class="cpm-newbody">
         <div class="cpm-drop">Dépose 1 à 5 vraies photos ici<br><small>ou clique pour choisir</small></div>
-        <input type="file" multiple accept="image/*" hidden>
+        <input type="file" multiple accept="image/*,.heic,.heif" hidden>
         <div class="cpm-thumbs"></div>
         <div class="cpm-row"><input class="cpm-name" placeholder="nom du profil (ex : nuit)"><button class="cpm-create" disabled>Créer</button></div>
         <div class="cpm-msg"></div>
@@ -209,7 +209,9 @@ function buildPanel(node) {
     const key = (f) => `${f.name}|${f.size}|${f.lastModified}`;
     const seen = new Set(state.files.map(key));
     for (const f of list) {
-      if (!f.type.startsWith("image/") || seen.has(key(f))) continue;
+      // HEIC : le type MIME est souvent vide (Windows, Chrome), on se fie aussi à l'extension
+      const isImg = f.type.startsWith("image/") || /\.(heic|heif)$/i.test(f.name);
+      if (!isImg || seen.has(key(f))) continue;
       if (state.files.length >= MAX_FILES) break;
       state.files.push(f);
       seen.add(key(f));

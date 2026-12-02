@@ -7,6 +7,13 @@ import numpy as np
 import torch
 from PIL import Image
 
+try:  # photos iPhone (HEIC) : lisibles si pillow-heif est installé (pip install pillow-heif)
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+    HEIF_OK = True
+except ImportError:
+    HEIF_OK = False
+
 import importlib, subprocess, sys, threading
 from . import color_core as _color_core
 
@@ -107,7 +114,8 @@ class ColorProfileMatch:
                 "jpeg": ("BOOLEAN", {"default": False,
                                      "tooltip": "Légère compression JPEG (qualité définie dans le profil)"}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": 2**31 - 1,
-                                 "tooltip": "Graine du grain"}),
+                                 "control_after_generate": True,
+                                 "tooltip": "Graine du grain (aléatoire par défaut : un motif de grain différent par image)"}),
             },
             "hidden": {"unique_id": "UNIQUE_ID"},
         }
@@ -168,7 +176,7 @@ def _preview(p):
     res, name = _process(src, profs, profile, float(p.get("strength", 0.7)), float(p.get("tone", 1)),
                          float(p.get("color", 1)), float(p.get("texture", 1)),
                          bool(p.get("jpeg", False)), int(p.get("seed", 0)), stats=entry["stats"],
-                         px_width=px_width, frame=entry["small"])
+                         px_width=px_width, frame=entry["full"])  # même force de lissage que le rendu final
     return {"ok": True, "before": _b64(src), "after": _b64(res), "used": name}
 
 
@@ -176,15 +184,17 @@ def _create(name, blobs):
     name = re.sub(r"[^A-Za-z0-9_-]", "_", name.strip())[:40]
     if not name:
         return {"ok": False, "error": "Nom invalide"}
-    imgs = []
+    imgs, heic = [], False
     for b in blobs:
         try:
             im = Image.open(io.BytesIO(b)).convert("RGB")
             im.thumbnail((1600, 1600))
             imgs.append(np.asarray(im).astype(np.float32) / 255)
         except Exception:
-            pass
+            heic |= b[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1", b"ftyphevc")
     if not imgs:
+        if heic and not HEIF_OK:
+            return {"ok": False, "error": "Photos HEIC : installe pillow-heif (pip install pillow-heif) puis redémarre ComfyUI"}
         return {"ok": False, "error": "Aucune image lisible"}
     prof = _cc().build_profile(imgs, name)
     os.makedirs(PROFILE_DIR, exist_ok=True)
