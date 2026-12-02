@@ -191,6 +191,7 @@ def _noise(shape, rng, size):
     return n
 
 
+DETAIL_FLOOR = 0.22  # niveau de détail minimal visé, même si la ref est plus floue
 SOFTEN_SIGMA = 1.5   # rayon du lissage, en pixels à DETAIL_WIDTH
 _SOFTEN_CACHE = {}
 
@@ -252,6 +253,9 @@ def apply_texture(rgb, tex, amount=1.0, seed=0, src_detail=None, target_detail=N
     #    on retire du micro-détail (comme le débruitage d'un smartphone), jusqu'au niveau du profil
     grain, chroma_grain = tex["grain"], tex["chroma_grain"]
     if target_detail:
+        # plancher : une ref très douce (capture d'écran recompressée, photo basse résolution)
+        # ne doit pas rendre la génération floue
+        target_detail = max(target_detail, DETAIL_FLOOR)
         base = src_detail if src_detail is not None else target_detail
         if src_detail and src_detail > target_detail * 1.1:
             t = soften_strength(rgb if frame is None else frame, target_detail * 0.75) * min(amount, 1.0)
