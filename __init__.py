@@ -99,7 +99,7 @@ class ColorProfileMatch:
                                     "tooltip": "Correction balance des blancs / saturation"}),
                 "texture": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05,
                                       "tooltip": "Grain capteur + accentuation smartphone (0 = off)"}),
-                "jpeg": ("BOOLEAN", {"default": True,
+                "jpeg": ("BOOLEAN", {"default": False,
                                      "tooltip": "Légère compression JPEG (qualité définie dans le profil)"}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": 2**31 - 1,
                                  "tooltip": "Graine du grain"}),
@@ -162,7 +162,7 @@ def _preview(p):
         px_width = src.shape[1]
     res, name = _process(src, profs, profile, float(p.get("strength", 0.7)), float(p.get("tone", 1)),
                          float(p.get("color", 1)), float(p.get("texture", 1)),
-                         bool(p.get("jpeg", True)), int(p.get("seed", 0)), stats=entry["stats"],
+                         bool(p.get("jpeg", False)), int(p.get("seed", 0)), stats=entry["stats"],
                          px_width=px_width, frame=entry["small"])
     return {"ok": True, "before": _b64(src), "after": _b64(res), "used": name}
 

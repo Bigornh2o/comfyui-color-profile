@@ -64,7 +64,7 @@ Download the repository as a ZIP, extract it into `ComfyUI/custom_nodes/comfyui-
 | `tone` | Brightness / contrast correction (0–1) |
 | `color` | White balance / saturation correction (0–1) |
 | `texture` | Grain + sharpening amount (0 = off, 1 = profile default, 2 = double) |
-| `jpeg` | Light JPEG compression (quality is set in the profile) |
+| `jpeg` | Optional light JPEG compression (off by default; quality from the profile, never below 95) |
 | `seed` | Grain seed |
 
 | Output | Description |

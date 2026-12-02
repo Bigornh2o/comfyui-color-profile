@@ -187,7 +187,7 @@ DEFAULT_TEXTURE = {
     "shadow_boost": 1.0,   # le grain est (1 + shadow_boost) fois plus fort dans les noirs
     "chroma_grain": 0.25,  # bruit coloré, surtout dans les ombres
     "sharpen": 0.12,       # accentuation façon traitement smartphone
-    "jpeg_quality": 88,    # 0 = pas de compression
+    "jpeg_quality": 95,    # 0 = pas de compression (minimum effectif : 95)
 }
 
 
@@ -199,7 +199,7 @@ def texture_for_brightness(L_median):
     t["grain"] = round(0.3 + 1.2 * dark, 2)
     t["chroma_grain"] = round(0.25 + 1.1 * dark, 2)
     t["sharpen"] = round(0.12 - 0.06 * dark, 2)   # la nuit, le téléphone lisse plus
-    t["jpeg_quality"] = int(88 - 6 * dark)
+    t["jpeg_quality"] = 95
     return t
 
 
@@ -319,9 +319,13 @@ def apply_texture(rgb, tex, amount=1.0, seed=0, src_detail=None, target_detail=N
     return lab2rgb(np.stack([np.clip(L, 0, 100), a, b], -1))
 
 
+JPEG_MIN_QUALITY = 95  # en dessous, la compression floute nettement l'image (≈ -25 % de détail à 88)
+
+
 def jpeg_roundtrip(rgb, quality):
     if not quality or quality >= 100:
         return rgb
+    quality = max(int(quality), JPEG_MIN_QUALITY)
     import io
     from PIL import Image
     buf = io.BytesIO()
