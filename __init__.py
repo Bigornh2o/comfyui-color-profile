@@ -56,11 +56,16 @@ def _process(rgb, profs, profile, strength, tone, color, texture, jpeg, seed, st
     stats = stats or _cc().image_stats(rgb)
     label = profile
     if profile == "auto":
-        name = min(profs, key=lambda n: _cc().distance(stats, profs[n]))
+        scene = [n for n in profs if profs[n].get("mode") != "relative"]
+        generic = next((n for n in profs if profs[n].get("mode") == "relative"), None)
+        name = min(scene, key=lambda n: _cc().distance(stats, profs[n])) if scene else generic
         # garde-fou : si même le profil le plus proche correspond mal à la scène (ex. soirée à la lampe
         # alors qu'il n'y a que des profils de jour), on atténue la correction lumière/couleur au lieu
         # de forcer l'image vers ce profil. La texture, elle, s'applique toujours.
         fit = float(np.clip((AUTO_FAR - _cc().distance(stats, profs[name])) / (AUTO_FAR - AUTO_NEAR), 0, 1))
+        if fit < 0.5 and generic:
+            # aucun profil de scène ne colle : on applique la correction générique « téléphone »
+            name, fit = generic, 1.0
         strength *= fit
         label = name if fit >= 0.99 else f"{name} ({round(fit * 100)} %)"
     else:

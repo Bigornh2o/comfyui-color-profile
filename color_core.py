@@ -145,6 +145,15 @@ def apply_profile(rgb, prof, strength=0.7, tone=1.0, color=1.0, src=None):
         src = image_stats(rgb)
     L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
 
+    if prof.get("mode") == "relative":
+        # profil générique : corrige les défauts constants du modèle, sans toucher à l'exposition de la scène
+        c = strength * color
+        sn = src.get("neutral_ab")
+        if sn and sn[1] > 0:  # retire une partie de la dominante jaune, sans jamais bleuir l'image
+            b = b - min(prof.get("wb_yellow_cut", 2.5), sn[1]) * c
+        sat = 1 + (prof.get("sat_scale", 0.85) - 1) * c
+        return lab2rgb(np.stack([L, a * sat, b * sat], -1))
+
     # 1) Courbe de tons : on mappe les percentiles de L vers ceux du profil
     xs = np.array([0] + src["L_pct"] + [100], dtype=np.float32)
     ys = np.array([0] + prof["L_pct"] + [100], dtype=np.float32)
@@ -175,7 +184,9 @@ def apply_profile(rgb, prof, strength=0.7, tone=1.0, color=1.0, src=None):
 
 
 def distance(src_stats, prof):
-    """Pour le mode auto : écart entre une image et un profil."""
+    """Pour le mode auto : écart entre une image et un profil (les profils génériques n'ont pas de scène)."""
+    if prof.get("mode") == "relative":
+        return float("inf")
     dl = np.abs(np.array(src_stats["L_pct"]) - np.array(prof["L_pct"])).mean()
     db = abs(src_stats["b_mean"] - prof["b_mean"])  # chaud/froid
     return float(dl + 0.5 * db)

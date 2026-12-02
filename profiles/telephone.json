@@ -1,0 +1,15 @@
+{
+  "name": "telephone",
+  "mode": "relative",
+  "description": "Correction générique des défauts constants du modèle (mesurés sur 4 paires génération / vraie photo) : saturation trop forte, dominante jaune, peau trop nette. Ne touche pas à l'exposition.",
+  "sat_scale": 0.85,
+  "wb_yellow_cut": 2.5,
+  "detail": 0.3,
+  "texture": {
+    "grain": 0.3,
+    "shadow_boost": 1.0,
+    "chroma_grain": 0.25,
+    "sharpen": 0.12,
+    "jpeg_quality": 95
+  }
+}
