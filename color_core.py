@@ -191,8 +191,9 @@ def _noise(shape, rng, size):
     return n
 
 
-DETAIL_FLOOR = 0.22  # niveau de détail minimal visé, même si la ref est plus floue
+DETAIL_FLOOR = 0.30  # niveau de détail minimal visé : en dessous, le rendu paraît flou
 SOFTEN_SIGMA = 1.5   # rayon du lissage, en pixels à DETAIL_WIDTH
+SOFTEN_MAX = 0.6    # force maximale du lissage (au-delà, la peau devient cireuse et floue)
 _SOFTEN_CACHE = {}
 
 
@@ -225,7 +226,7 @@ def soften_strength(frame, target):
     if detail_level(frame) <= target:
         t = 0.0
     else:
-        lo, hi = 0.0, 0.95
+        lo, hi = 0.0, SOFTEN_MAX
         for _ in range(7):
             mid = (lo + hi) / 2
             d = detail_level(lab2rgb(np.stack(_soften(L, a, b, mid, SOFTEN_SIGMA), -1)))
