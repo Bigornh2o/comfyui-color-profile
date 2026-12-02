@@ -98,7 +98,7 @@ This creates `profiles/night.json`.
 
 1. **Tone** – the luminance (CIELAB L) percentiles of the image are remapped onto those of the profile.
 2. **Color** – the a/b color cast is shifted toward the profile's, and chroma is scaled to match its saturation.
-3. **Detail matching** – each profile stores the fine-detail level of its reference photos (high-frequency luminance noise in flat areas, measured at a fixed 1000 px width). If the generation is crisper than the references (typical AI pore/skin texture), it is softened just enough to match, like smartphone noise reduction.
+3. **Detail matching** – each profile stores the fine-detail level of its reference photos (high-frequency luminance noise in flat areas, measured at a fixed 1000 px width). If the generation is crisper than the references (typical AI pore/skin texture), it is softened just enough to match, like smartphone noise reduction. The softening is edge-aware: flat areas (skin, walls) are smoothed while eyes, lashes and hair edges stay sharp.
 4. **Texture** – unsharp mask on luminance, then correlated luminance grain (stronger in the shadows) and chroma noise in the shadows. The grain fills only what is missing to reach the profile's detail level, capped by the profile's `grain` value. An optional JPEG round-trip comes last.
 
 Pink/magenta emoji stickers (e.g. censorship hearts) on reference photos are ignored automatically when building a profile.

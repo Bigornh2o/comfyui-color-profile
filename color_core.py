@@ -196,9 +196,15 @@ _SOFTEN_CACHE = {}
 
 
 def _soften(L, a, b, t, sig):
-    return (L + (_blur(L, sig) - L) * t,
-            a + (_blur(a, sig * 1.5) - a) * t,
-            b + (_blur(b, sig * 1.5) - b) * t)
+    """Lissage qui préserve les contours, comme le débruitage d'un smartphone :
+    il agit sur les zones unies (peau, murs) et épargne les contours (yeux, cils, mèches)."""
+    Lb = _blur(L, sig)
+    gy, gx = np.gradient(_blur(L, sig * 1.5))
+    edge = np.hypot(gx, gy) * max(sig, 1.0)          # force du contour, indépendante de la résolution
+    wgt = t * np.clip(1 - (edge - 1.5) / 3.0, 0, 1)  # 1 sur les zones unies, 0 sur les contours nets
+    return (L + (Lb - L) * wgt,
+            a + (_blur(a, sig * 1.5) - a) * wgt,
+            b + (_blur(b, sig * 1.5) - b) * wgt)
 
 
 def soften_strength(frame, target):
