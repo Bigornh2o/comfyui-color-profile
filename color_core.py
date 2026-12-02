@@ -73,6 +73,20 @@ def detail_level(rgb):
     return float(np.mean(vals)) if vals else 0.0
 
 
+def _neutral_ab(lab):
+    """Dominante mesurée uniquement sur les zones quasi neutres (murs, carrelage, draps blancs/gris) :
+    c'est la vraie balance des blancs, indépendante des couleurs des vêtements ou du décor."""
+    L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
+    # candidats assez larges pour attraper un mur blanc teinté par une dominante...
+    ch = np.hypot(a, b)
+    m = (ch < 25) & (L > 40) & (L < 97) & ~sticker_mask(lab)
+    if m.mean() < 0.01:
+        return None
+    # ... puis on ne garde que les 30 % les moins colorés : les vrais neutres de la scène, pas la peau
+    m &= ch <= np.percentile(ch[m], 30)
+    return [float(a[m].mean()), float(b[m].mean())]
+
+
 def image_stats(rgb):
     """rgb : float32 HxWx3 dans [0,1]."""
     lab = rgb2lab(rgb)
@@ -86,6 +100,7 @@ def image_stats(rgb):
         "a_mean": float(a.mean()), "b_mean": float(b.mean()),
         "chroma_mean": float(chroma.mean()),
         "detail": detail_level(rgb),
+        "neutral_ab": _neutral_ab(lab),
         "width": int(rgb.shape[1]),
     }
 
@@ -97,6 +112,8 @@ def build_profile(images, name):
     prof["L_pct"] = np.mean([s["L_pct"] for s in st], 0).tolist()
     for k in ("a_mean", "b_mean", "chroma_mean", "detail"):
         prof[k] = float(np.mean([s[k] for s in st]))
+    nab = [s["neutral_ab"] for s in st if s.get("neutral_ab")]
+    prof["neutral_ab"] = np.mean(nab, 0).tolist() if nab else None
     prof["texture"] = texture_for_brightness(prof["L_pct"][4])  # éditable à la main
     return prof
 
@@ -112,6 +129,11 @@ def load_profile(path):
 
 
 # --- Application ----------------------------------------------------------
+TONE_MAX_SHIFT = 6.0   # écart de luminosité max appliqué par la courbe de tons (unités L, 0-100)
+WB_MAX_SHIFT = 5.0     # correction max de la balance des blancs (unités a/b)
+SAT_MAX_CHANGE = 0.12  # variation max de la saturation (±12 %)
+
+
 def apply_profile(rgb, prof, strength=0.7, tone=1.0, color=1.0, src=None):
     """
     tone   : force de la correction luminosité/contraste (courbe de tons)
@@ -128,15 +150,24 @@ def apply_profile(rgb, prof, strength=0.7, tone=1.0, color=1.0, src=None):
     ys = np.array([0] + prof["L_pct"] + [100], dtype=np.float32)
     xs = np.maximum.accumulate(xs + np.arange(len(xs)) * 1e-4)
     ys = np.maximum.accumulate(ys)
-    L_new = np.interp(L, xs, ys)
+    # décalage plafonné : les percentiles dépendent aussi du contenu (mur noir, carrelage blanc...),
+    # donc on corrige le rendu sans réécrire l'exposition de la scène
+    L_new = L + np.clip(np.interp(L, xs, ys) - L, -TONE_MAX_SHIFT, TONE_MAX_SHIFT)
     t = strength * tone
     L = L + (L_new - L) * t
 
-    # 2) Couleur : décalage de dominante (a/b) + échelle de saturation
+    # 2) Couleur
     c = strength * color
-    a = a + (prof["a_mean"] - src["a_mean"]) * c
-    b = b + (prof["b_mean"] - src["b_mean"]) * c
-    sat = prof["chroma_mean"] / max(src["chroma_mean"], 1e-6)
+    #   balance des blancs : uniquement à partir des zones neutres des deux côtés
+    #   (les moyennes globales dépendent des vêtements et du décor : lingerie rouge, shorty bleu...)
+    sn, pn = src.get("neutral_ab"), prof.get("neutral_ab")
+    if sn and pn:
+        da = float(np.clip(pn[0] - sn[0], -WB_MAX_SHIFT, WB_MAX_SHIFT))
+        db = float(np.clip(pn[1] - sn[1], -WB_MAX_SHIFT, WB_MAX_SHIFT))
+        a = a + da * c
+        b = b + db * c
+    #   saturation : ajustement léger et plafonné, pour la même raison
+    sat = float(np.clip(prof["chroma_mean"] / max(src["chroma_mean"], 1e-6), 1 - SAT_MAX_CHANGE, 1 + SAT_MAX_CHANGE))
     sat = 1 + (sat - 1) * c
     a, b = a * sat, b * sat
 
@@ -191,7 +222,8 @@ def _noise(shape, rng, size):
     return n
 
 
-DETAIL_FLOOR = 0.30  # niveau de détail minimal visé : en dessous, le rendu paraît flou
+DETAIL_CEIL = 0.32   # niveau de détail maximal visé (une ref avec un tissu très texturé fausse la mesure)
+DETAIL_FLOOR = 0.28  # niveau de détail minimal visé : en dessous, le rendu paraît flou
 SOFTEN_SIGMA = 1.5   # rayon du lissage, en pixels à DETAIL_WIDTH
 SOFTEN_MAX = 0.6    # force maximale du lissage (au-delà, la peau devient cireuse et floue)
 _SOFTEN_CACHE = {}
@@ -256,7 +288,7 @@ def apply_texture(rgb, tex, amount=1.0, seed=0, src_detail=None, target_detail=N
     if target_detail:
         # plancher : une ref très douce (capture d'écran recompressée, photo basse résolution)
         # ne doit pas rendre la génération floue
-        target_detail = max(target_detail, DETAIL_FLOOR)
+        target_detail = min(max(target_detail, DETAIL_FLOOR), DETAIL_CEIL)
         base = src_detail if src_detail is not None else target_detail
         if src_detail and src_detail > target_detail * 1.1:
             t = soften_strength(rgb if frame is None else frame, target_detail * 0.75) * min(amount, 1.0)
