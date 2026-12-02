@@ -5,6 +5,7 @@ import { api } from "../../scripts/api.js";
 const NODE = "ColorProfileMatch";
 const PARAMS = ["profile", "strength", "tone", "color", "texture", "jpeg", "seed"];
 const PANEL_H = 470;
+const NEW_PROFILE_H = 190; // place en plus quand « Nouveau profil » est ouvert
 
 const CSS = `
 .cpm{--bg:#16171b;--card:#1f2026;--line:#2e3038;--txt:#e7e8ec;--mut:#8b8e99;--acc:#7c8cff;
@@ -50,7 +51,11 @@ const CSS = `
 .cpm-drop{border:1.5px dashed var(--line);border-radius:7px;padding:10px;text-align:center;color:var(--mut);cursor:pointer;transition:.15s}
 .cpm-drop.hov{border-color:var(--acc);color:var(--acc);background:rgba(124,140,255,.06)}
 .cpm-thumbs{display:flex;gap:4px;flex-wrap:wrap}
-.cpm-thumbs img{width:34px;height:34px;object-fit:cover;border-radius:4px}
+.cpm-thumbs .th{position:relative;width:34px;height:34px;cursor:pointer}
+.cpm-thumbs img{width:34px;height:34px;object-fit:cover;border-radius:4px;display:block}
+.cpm-thumbs .th::after{content:"×";position:absolute;inset:0;display:none;place-items:center;border-radius:4px;
+  background:rgba(0,0,0,.6);color:#fff;font-size:16px}
+.cpm-thumbs .th:hover::after{display:grid}
 .cpm-row{display:flex;gap:6px}
 .cpm-row input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:6px;color:var(--txt);padding:5px 8px;outline:none}
 .cpm-row input:focus{border-color:var(--acc)}
@@ -182,23 +187,41 @@ function buildPanel(node) {
   const drop = $(".cpm-drop"), input = $("input[type=file]"), thumbs = $(".cpm-thumbs");
   const nameIn = $(".cpm-name"), createBtn = $(".cpm-create"), msg = $(".cpm-msg");
   const canCreate = () => (createBtn.disabled = !(state.files.length && nameIn.value.trim()));
-  const setFiles = (list) => {
-    state.files = [...list].filter((f) => f.type.startsWith("image/")).slice(0, 8);
+  const MAX_FILES = 8;
+  const renderFiles = () => {
     thumbs.innerHTML = "";
-    for (const f of state.files) {
+    state.files.forEach((f, idx) => {
+      const th = document.createElement("div");
+      th.className = "th";
+      th.title = "Retirer " + f.name;
       const i = document.createElement("img");
       i.src = URL.createObjectURL(f);
-      thumbs.appendChild(i);
-    }
-    msg.textContent = state.files.length ? `${state.files.length} photo(s) prête(s)` : "";
+      th.appendChild(i);
+      th.addEventListener("click", (e) => { e.stopPropagation(); state.files.splice(idx, 1); renderFiles(); });
+      thumbs.appendChild(th);
+    });
+    msg.textContent = state.files.length ? `${state.files.length} photo(s) prête(s) · clique sur une vignette pour la retirer` : "";
     msg.className = "cpm-msg";
     canCreate();
   };
+  // les nouvelles photos s'ajoutent à la sélection (doublons ignorés)
+  const addFiles = (list) => {
+    const key = (f) => `${f.name}|${f.size}|${f.lastModified}`;
+    const seen = new Set(state.files.map(key));
+    for (const f of list) {
+      if (!f.type.startsWith("image/") || seen.has(key(f))) continue;
+      if (state.files.length >= MAX_FILES) break;
+      state.files.push(f);
+      seen.add(key(f));
+    }
+    renderFiles();
+  };
+  const setFiles = (list) => { state.files = []; addFiles(list); };
   drop.addEventListener("click", (e) => { e.stopPropagation(); input.click(); });
-  input.addEventListener("change", () => setFiles(input.files));
+  input.addEventListener("change", () => { addFiles(input.files); input.value = ""; });
   for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.add("hov"); });
   for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.remove("hov"); });
-  drop.addEventListener("drop", (e) => setFiles(e.dataTransfer.files));
+  drop.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
   nameIn.addEventListener("input", canCreate);
   nameIn.addEventListener("keydown", (e) => e.stopPropagation()); // ne pas déclencher les raccourcis ComfyUI
   createBtn.addEventListener("click", async (e) => {
@@ -208,7 +231,8 @@ function buildPanel(node) {
     msg.textContent = "Création…";
     const fd = new FormData();
     fd.append("name", nameIn.value.trim());
-    state.files.forEach((f) => fd.append("files", f, f.name));
+    // photos réduites à 1600 px avant l'envoi : upload rapide, pas de limite de taille côté serveur
+    for (const f of state.files) fd.append("files", await shrink(f), f.name.replace(/\.\w+$/, "") + ".jpg");
     try {
       const d = await (await api.fetchApi("/color_profile/create", { method: "POST", body: fd })).json();
       if (!d.ok) throw new Error(d.error);
@@ -266,6 +290,20 @@ function buildPanel(node) {
   return { el, refresh, badge };
 }
 
+async function shrink(file, max = 1600) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * s);
+    c.height = Math.round(bmp.height * s);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    return await new Promise((r) => c.toBlob((b) => r(b || file), "image/jpeg", 0.95));
+  } catch {
+    return file; // format non lisible par le navigateur : envoi tel quel
+  }
+}
+
 function updateProfileLists(profiles) {
   const values = ["auto", ...profiles];
   for (const n of app.graph?._nodes || []) {
@@ -290,10 +328,17 @@ app.registerExtension({
       const widget = this.addDOMWidget("cpm_panel", "cpm", panel.el, {
         serialize: false,
         hideOnZoom: false,
-        getMinHeight: () => PANEL_H,
-        getHeight: () => PANEL_H,
+        getMinHeight: () => panelHeight(),
+        getHeight: () => panelHeight(),
       });
-      widget.computeSize = (w) => [w, PANEL_H];
+      const details = panel.el.querySelector(".cpm-new");
+      const panelHeight = () => PANEL_H + (details.open ? NEW_PROFILE_H : 0);
+      widget.computeSize = (w) => [w, panelHeight()];
+      details.addEventListener("toggle", () => {
+        this.setSize([this.size[0], this.computeSize()[1]]);
+        app.graph?.setDirtyCanvas?.(true, true);
+        app.canvas?.setDirty?.(true, true);
+      });
 
       // chaque réglage relance l'aperçu
       for (const w of this.widgets) {
