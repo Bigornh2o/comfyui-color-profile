@@ -29,14 +29,16 @@ def _load_all():
             for n in _profiles() if n != "(aucun profil)"}
 
 
-def _process(rgb, profs, profile, strength, tone, color, texture, jpeg, seed, stats=None):
+def _process(rgb, profs, profile, strength, tone, color, texture, jpeg, seed, stats=None, px_width=None,
+             frame=None):
     """Pipeline complet en une passe. stats = stats de l'image entière (si rgb est un recadrage)."""
     stats = stats or image_stats(rgb)
     name = min(profs, key=lambda n: distance(stats, profs[n])) if profile == "auto" else profile
     prof = profs[name]
     res = apply_profile(rgb, prof, strength, tone, color, src=stats)
     tex = {**DEFAULT_TEXTURE, **prof.get("texture", {})}
-    res = apply_texture(res, tex, texture, seed)
+    res = apply_texture(res, tex, texture, seed, src_detail=stats.get("detail"),
+                        target_detail=prof.get("detail"), px_width=px_width, frame=frame)
     if jpeg and texture > 0:
         res = jpeg_roundtrip(res, tex["jpeg_quality"])
     return res, name
@@ -123,11 +125,14 @@ def _preview(p):
         x0 = int(np.clip(cx - z / 2, 0, w - z))
         y0 = int(np.clip(cy - z / 2, 0, h - z))
         src = full[y0:y0 + z, x0:x0 + z]
+        px_width = w
     else:
         src = entry["small"]
+        px_width = src.shape[1]
     res, name = _process(src, profs, profile, float(p.get("strength", 0.7)), float(p.get("tone", 1)),
                          float(p.get("color", 1)), float(p.get("texture", 1)),
-                         bool(p.get("jpeg", True)), int(p.get("seed", 0)), stats=entry["stats"])
+                         bool(p.get("jpeg", True)), int(p.get("seed", 0)), stats=entry["stats"],
+                         px_width=px_width, frame=entry["small"])
     return {"ok": True, "before": _b64(src), "after": _b64(res), "used": name}
 
 
