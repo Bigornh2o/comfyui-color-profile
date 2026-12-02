@@ -15,6 +15,8 @@ WEB_DIRECTORY = "./web"
 
 PREVIEW_MAX = 768   # côté max de l'aperçu "image entière"
 ZOOM_SIZE = 640     # taille du recadrage "zoom 100 %"
+AUTO_NEAR = 6.0     # mode auto : écart image/profil en dessous duquel la correction est appliquée à 100 %
+AUTO_FAR = 13.0     # ... et au-delà duquel elle est désactivée (seule la texture reste)
 _CACHE = {}         # node_id -> {"full", "small", "stats"} : dernière image reçue par le node
 
 
@@ -33,7 +35,17 @@ def _process(rgb, profs, profile, strength, tone, color, texture, jpeg, seed, st
              frame=None):
     """Pipeline complet en une passe. stats = stats de l'image entière (si rgb est un recadrage)."""
     stats = stats or image_stats(rgb)
-    name = min(profs, key=lambda n: distance(stats, profs[n])) if profile == "auto" else profile
+    label = profile
+    if profile == "auto":
+        name = min(profs, key=lambda n: distance(stats, profs[n]))
+        # garde-fou : si même le profil le plus proche correspond mal à la scène (ex. soirée à la lampe
+        # alors qu'il n'y a que des profils de jour), on atténue la correction lumière/couleur au lieu
+        # de forcer l'image vers ce profil. La texture, elle, s'applique toujours.
+        fit = float(np.clip((AUTO_FAR - distance(stats, profs[name])) / (AUTO_FAR - AUTO_NEAR), 0, 1))
+        strength *= fit
+        label = name if fit >= 0.99 else f"{name} ({round(fit * 100)} %)"
+    else:
+        name = profile
     prof = profs[name]
     res = apply_profile(rgb, prof, strength, tone, color, src=stats)
     tex = {**DEFAULT_TEXTURE, **prof.get("texture", {})}
@@ -41,7 +53,7 @@ def _process(rgb, profs, profile, strength, tone, color, texture, jpeg, seed, st
                         target_detail=prof.get("detail"), px_width=px_width, frame=frame)
     if jpeg and texture > 0:
         res = jpeg_roundtrip(res, tex["jpeg_quality"])
-    return res, name
+    return res, label
 
 
 def _downscale(rgb, m):

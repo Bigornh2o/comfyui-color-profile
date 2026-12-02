@@ -9,7 +9,7 @@ It also has a built-in UI with a live before/after preview and drag-and-drop pro
 ## Features
 
 - **Color profiles** – each profile stores the tone curve (luminance percentiles), color cast and saturation of one or more reference photos.
-- **Auto mode** – picks the closest profile for each image (day, night, indoor…).
+- **Auto mode** – picks the closest profile for each image (day, night, indoor…). If even the closest profile is a poor match for the scene (e.g. an evening lamp-lit shot when only daylight profiles exist), the color/tone correction is faded out automatically instead of forcing the image toward that profile; texture still applies. The fade shows in `profile_used`, e.g. `selfie (15 %)`.
 - **Texture** – luminance grain that gets stronger in the shadows, chroma noise, smartphone-style sharpening and light JPEG compression. Darker profiles get more grain automatically.
 - **Live preview** – a before/after slider that updates as you change any setting, without re-running the workflow.
 - **100 % zoom** – double-click the preview to inspect grain at full resolution.
